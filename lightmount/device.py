@@ -191,6 +191,12 @@ def send_leds(cfg, entries):
             time.sleep(0.01)
 
 
+def send_effects_mode(cfg):
+    """Back to the firmware profile (10:02 → mode 01), e.g. when the service stops."""
+    with vendor(cfg) as fd:
+        send_frame(fd, p.set_mode(p.MODE_EFFECTS, new_seq()), expect_reply=False)
+
+
 def send_frame(fd, raw, expect_reply=True):
     """Send one packet; True if a reply with a valid CRC comes back (or none is expected)."""
     write(fd, [raw])

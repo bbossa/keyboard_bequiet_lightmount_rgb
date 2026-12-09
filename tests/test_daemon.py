@@ -1,5 +1,5 @@
 """Daemon event handling, throttling, supervision and FIFO, with a fake clock and no keyboard."""
-import contextlib, io, logging, os, tempfile, threading, time, unittest
+import contextlib, io, logging, os, signal, tempfile, threading, time, unittest
 from unittest import mock
 
 import fixtures  # noqa: F401  (sys.path)
@@ -253,6 +253,46 @@ class Errors(DaemonTest):
         with self.assertLogs('lightmount', 'INFO') as logs:
             self.daemon.handle(['critical', 'normal'])
         self.assertEqual(logs.output, ['INFO:lightmount:events: critical, normal'])
+
+
+class Shutdown(DaemonTest):
+    def make(self, cfg, path='/nonexistent/lightmount.toml', writer=None, mode_writer=None):
+        return daemon.Daemon(cfg, path, writer=writer or (lambda cfg, entries: self.writes.append(entries)),
+                             mode_writer=mode_writer or (lambda cfg: self.modes.append(cfg)),
+                             clock=self.clock, sleep=self.clock.sleep)
+
+    def setUp(self):
+        super().setUp()
+        self.modes = []
+
+    def test_run_restores_fw_mode_on_exit(self):
+        def writer(cfg, entries):
+            self.writes.append(entries)
+            raise Stop  # service stopped right after the startup write
+        d = self.make(defaults(), writer=writer)
+        with self.assertRaises(Stop):
+            d.run()
+        self.assertEqual(len(self.writes), 1)   # startup zones were sent
+        self.assertEqual(len(self.modes), 1)    # then the firmware profile
+
+    def test_sigterm_restores_fw_mode(self):
+        def writer(cfg, entries):
+            self.writes.append(entries)
+            os.kill(os.getpid(), signal.SIGTERM)  # systemctl --user stop lightmount
+        d = self.make(defaults(), writer=writer)
+        with self.assertRaises(SystemExit) as cm:
+            d.run()
+        self.assertEqual(cm.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(len(self.modes), 1)
+
+    def test_shutdown_failure_does_not_mask_exit(self):
+        def writer(cfg, entries):
+            raise Stop
+        def bad_mode(cfg):
+            raise device.DeviceError('unplugged during shutdown')
+        d = self.make(defaults(), writer=writer, mode_writer=bad_mode)
+        with self.assertRaises(Stop), self.assertLogs('lightmount', 'ERROR'):
+            d.run()
 
 
 class Supervise(unittest.TestCase):

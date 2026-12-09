@@ -190,6 +190,13 @@ class Identification(DeviceTest):
             device.set_static({}, b'\xe6\x30\x00', 50)
         self.assertEqual(kb.commands(), [p.CMD_GET_VERSION, p.CMD_GET_SERIAL])
 
+    def test_effects_mode(self):
+        self.sysfs.add('1-7.2')
+        kb = self.keyboard()
+        device.send_effects_mode({})
+        self.assertEqual(kb.commands(), [p.CMD_GET_VERSION, p.CMD_GET_SERIAL, p.CMD_SET_MODE])
+        self.assertEqual(kb.received[-1][7], p.MODE_EFFECTS)  # payload: mode 01
+
     def test_unknown_version_forced(self):
         self.sysfs.add('1-7.2')
         kb = self.keyboard(version=b'\x99')

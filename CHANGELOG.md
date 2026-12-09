@@ -6,6 +6,12 @@ The section of a version is used as the notes of its GitHub release.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added
+
+- When the service stops (SIGHUP/SIGTERM/SIGINT — `systemctl --user stop lightmount`, or a shutdown/reboot since systemd stops the user service first), the daemon switches the keyboard back to the firmware profile (mode 0x01) before exiting, instead of leaving it in custom mode 0x03 (`Daemon.run()` in `lightmount/daemon.py`, `send_effects_mode()` in `lightmount/device.py`) (issue #4).
+
 ## [0.5.0] - 2026-11-27
 
 ### Added

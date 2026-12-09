@@ -5,6 +5,8 @@ effects mode. The daemon therefore reapplies the zones at startup, on every
 replug and on resume from suspend (the USB controller is reset: the keyboard
 stays plugged but loses its colors), and colors the alert zone for a moment on a notification (D-Bus) or a
 shell error (FIFO). `lightmount reload` (FIFO) rereads the config and reapplies.
+When the service stops (SIGHUP/SIGTERM/SIGINT), the keyboard is switched back
+to the firmware profile (mode 01) instead of staying in custom mode (03).
 
 Events are handled in batches: a burst of notifications is one write, an
 active alert is extended rather than sent again, and a higher-priority alert
@@ -43,6 +45,12 @@ def locked():
 def write(cfg, entries):
     with locked():
         device.send_leds(cfg, entries)
+
+
+def effects_mode(cfg):
+    """Back to the firmware profile (mode 01) under the shared lock."""
+    with locked():
+        device.send_effects_mode(cfg)
 
 
 def zone_entries(cfg):
@@ -193,9 +201,11 @@ def supervise(name, source, events, sleep=time.sleep, clock=time.monotonic):
 # --- main loop ----------------------------------------------------------------------
 
 class Daemon:
-    def __init__(self, cfg, path=config.CONFIG, writer=write, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, cfg, path=config.CONFIG, writer=write, mode_writer=effects_mode,
+                 clock=time.monotonic, sleep=time.sleep):
         self.cfg, self.path = cfg, path
-        self.writer, self.clock, self.sleep = writer, clock, sleep
+        self.writer, self.mode_writer = writer, mode_writer
+        self.clock, self.sleep = clock, sleep
         self.events = queue.Queue()
         self.alert = None        # active alert kind
         self.restore_at = None   # when the active alert ends
@@ -292,9 +302,21 @@ class Daemon:
     def run(self):
         for name, source in self.sources().items():
             threading.Thread(target=supervise, args=(name, source, self.events), name=name, daemon=True).start()
-        self.guarded('startup', self.send, zone_entries(self.cfg))
-        while True:
-            self.step()
+        # a stop signal must not kill the process before the keyboard is back on the firmware profile
+        previous = {}
+        if threading.current_thread() is threading.main_thread():
+            def interrupted(signum, frame):
+                raise SystemExit(128 + signum)
+            for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                previous[sig] = signal.signal(sig, interrupted)
+        try:
+            self.guarded('startup', self.send, zone_entries(self.cfg))
+            while True:
+                self.step()
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+            self.guarded('shutdown', self.mode_writer, self.cfg)
 
 
 def watch(path=config.CONFIG):
